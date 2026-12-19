@@ -246,6 +246,27 @@ class BlameTests(unittest.TestCase):
                 self.assertFalse(todoharvest.blame_allowed(d))
                 self.assertIsNone(todoharvest.harvest([d], blame=True)[0]["author"])
 
+    def test_config_redirects_are_not_blamed(self):
+        for extra in ("[include]\n\tpath = /tmp/x\n", '[includeIf "gitdir:/"]\n\tpath = x\n',
+                      "[extensions]\n\tworktreeConfig = true\n"):
+            with tempfile.TemporaryDirectory() as d:
+                self.make_repo(d)
+                with open(os.path.join(d, ".git", "config"), "a") as fh:
+                    fh.write(extra)
+                self.assertFalse(todoharvest.blame_allowed(d))
+        for name in ("commondir", "config.worktree"):
+            with tempfile.TemporaryDirectory() as d:
+                self.make_repo(d)
+                write(os.path.join(d, ".git", name), "x\n")
+                self.assertFalse(todoharvest.blame_allowed(d))
+
+    def test_every_protocol_is_blocked(self):
+        cmd = todoharvest.blame_command("/r", "f.py")
+        for name in ("ext", "file", "ssh", "http", "https", "git"):
+            self.assertIn("protocol.%s.allow=never" % name, cmd)
+        self.assertEqual(todoharvest.BLAME_ENV["GIT_ALLOW_PROTOCOL"], "none")
+        self.assertEqual(todoharvest.BLAME_ENV["GIT_CONFIG_GLOBAL"], "/dev/null")
+
     def test_gitdir_file_is_not_blamed(self):
         with tempfile.TemporaryDirectory() as d:
             write(os.path.join(d, ".git"), "gitdir: /elsewhere\n")
