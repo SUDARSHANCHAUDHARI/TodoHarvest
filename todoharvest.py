@@ -134,20 +134,53 @@ def scan_repo(repo, skip, max_size, tags):
     return hits
 
 
-BLAME_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+BLAME_ENV = {
+    "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+    "GIT_NO_LAZY_FETCH": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+    # An unmatchable allow-list overrides every protocol.* setting the repo might carry.
+    "GIT_ALLOW_PROTOCOL": "none",
+}
+NO_PROTOCOLS = [
+    arg for name in ("ext", "file", "ssh", "http", "https", "git")
+    for arg in ("-c", "protocol.%s.allow=never" % name)
+]
 
 
 def blame_command(repo, relpath):
-    """Blame the committed object (HEAD) so no working-tree filter, hook or textconv can run."""
+    """Blame the committed object (HEAD) so no working-tree filter, hook or textconv can run,
+    and with every transport off so a missing object can never trigger a fetch."""
     return [
         "git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "diff.external=",
-        "-c", "core.attributesFile=/dev/null", "-C", repo, "blame", "--porcelain", "--no-textconv",
+        "-c", "core.attributesFile=/dev/null", "-c", "protocol.allow=never", "-c", "protocol.file.allow=never",
+        "-c", "core.sshCommand=false", *NO_PROTOCOLS, "--no-optional-locks",
+        "-C", repo, "blame", "--porcelain", "--no-textconv",
         "HEAD", "--", relpath,
     ]
 
 
+def blame_allowed(repo):
+    """Blame only plain repos: .git must be a real folder, and its config must not declare a
+    partial clone or promisor remote (those can fetch, and run remote helpers, on demand).
+    The config is read as text so no git process starts here."""
+    gitdir = os.path.join(repo, ".git")
+    if os.path.islink(gitdir) or not os.path.isdir(gitdir):
+        return False
+    # commondir and config.worktree point git at config this check would not see.
+    if any(os.path.lexists(os.path.join(gitdir, n)) for n in ("commondir", "config.worktree")):
+        return False
+    try:
+        with open(os.path.join(gitdir, "config"), encoding="utf-8", errors="replace") as fh:
+            config = fh.read().lower()
+    except OSError:
+        return False
+    # Fail closed: any include, worktree config, partial clone or promisor setting means no blame.
+    return not any(k in config for k in ("include", "worktreeconfig", "partialclone", "promisor"))
+
+
 def blame_file(repo, relpath):
     """Return {line number: (author, iso date, line text)} from git blame HEAD, or {}."""
+    if not blame_allowed(repo):
+        return {}
     proc = subprocess.run(
         blame_command(repo, relpath), capture_output=True, text=True, errors="replace",
         env=dict(os.environ, **BLAME_ENV),

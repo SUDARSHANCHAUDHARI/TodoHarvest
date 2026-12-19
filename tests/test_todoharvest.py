@@ -134,7 +134,8 @@ class SanitizeTests(unittest.TestCase):
 
     def test_blame_command_is_hardened(self):
         from unittest import mock
-        with mock.patch("todoharvest.subprocess.run") as run:
+        with mock.patch("todoharvest.subprocess.run") as run, \
+                mock.patch("todoharvest.blame_allowed", return_value=True):
             run.return_value = mock.Mock(returncode=1, stdout="")
             todoharvest.blame_file("/r", "f.py")
         cmd = run.call_args[0][0]
@@ -232,6 +233,44 @@ class BlameTests(unittest.TestCase):
         self.assertIn("core.attributesFile=/dev/null", cmd)
         self.assertEqual(todoharvest.BLAME_ENV["GIT_CONFIG_NOSYSTEM"], "1")
         self.assertEqual(todoharvest.BLAME_ENV["GIT_ATTR_NOSYSTEM"], "1")
+        self.assertEqual(todoharvest.BLAME_ENV["GIT_NO_LAZY_FETCH"], "1")
+        for opt in ("protocol.allow=never", "protocol.file.allow=never", "core.sshCommand=false"):
+            self.assertIn(opt, cmd)
+
+    def test_partial_clone_is_not_blamed(self):
+        for extra in ("[extensions]\n\tpartialClone = origin\n", '[remote "origin"]\n\tpromisor = true\n'):
+            with tempfile.TemporaryDirectory() as d:
+                self.make_repo(d)
+                with open(os.path.join(d, ".git", "config"), "a") as fh:
+                    fh.write(extra)
+                self.assertFalse(todoharvest.blame_allowed(d))
+                self.assertIsNone(todoharvest.harvest([d], blame=True)[0]["author"])
+
+    def test_config_redirects_are_not_blamed(self):
+        for extra in ("[include]\n\tpath = /tmp/x\n", '[includeIf "gitdir:/"]\n\tpath = x\n',
+                      "[extensions]\n\tworktreeConfig = true\n"):
+            with tempfile.TemporaryDirectory() as d:
+                self.make_repo(d)
+                with open(os.path.join(d, ".git", "config"), "a") as fh:
+                    fh.write(extra)
+                self.assertFalse(todoharvest.blame_allowed(d))
+        for name in ("commondir", "config.worktree"):
+            with tempfile.TemporaryDirectory() as d:
+                self.make_repo(d)
+                write(os.path.join(d, ".git", name), "x\n")
+                self.assertFalse(todoharvest.blame_allowed(d))
+
+    def test_every_protocol_is_blocked(self):
+        cmd = todoharvest.blame_command("/r", "f.py")
+        for name in ("ext", "file", "ssh", "http", "https", "git"):
+            self.assertIn("protocol.%s.allow=never" % name, cmd)
+        self.assertEqual(todoharvest.BLAME_ENV["GIT_ALLOW_PROTOCOL"], "none")
+        self.assertEqual(todoharvest.BLAME_ENV["GIT_CONFIG_GLOBAL"], "/dev/null")
+
+    def test_gitdir_file_is_not_blamed(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(os.path.join(d, ".git"), "gitdir: /elsewhere\n")
+            self.assertFalse(todoharvest.blame_allowed(d))
 
 
 class CliTests(unittest.TestCase):

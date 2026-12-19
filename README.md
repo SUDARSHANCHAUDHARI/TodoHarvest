@@ -43,7 +43,7 @@ web/app/page.tsx:7: [TODO] add loading state  (@sam)
 2 items across 2 repos (1 TODO, 1 FIXME)
 ```
 
-`--blame` runs `git blame` on `HEAD`, so it reads committed data only. It turns off hooks, fsmonitor, external diff tools, textconv and attribute filters. Lines that changed since `HEAD` show the author `uncommitted`, and untracked files show no author. It still reads the repo's own git data, so use it only on repos you trust.
+`--blame` runs `git blame` on `HEAD`, so it reads committed data only. It turns off hooks, fsmonitor, external diff tools, textconv, attribute filters and every network transport, so it never fetches. Partial clones, and repos whose `.git` is a link to another folder, get no blame. Lines that changed since `HEAD` show the author `uncommitted`, and untracked files show no author. It still reads the repo's own git data, so use it only on repos you trust.
 
 Only regular files are scanned. Symlinks, pipes and devices are skipped. Control characters, bidi marks and zero-width characters in names and comment text are escaped before printing.
 
