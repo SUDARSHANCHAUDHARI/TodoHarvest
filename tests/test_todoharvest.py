@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -292,6 +293,59 @@ class CliTests(unittest.TestCase):
             code, out = self.run_cli(d, "-f", "json", "-t", "todo")
             self.assertEqual(code, 0)
             self.assertEqual(json.loads(out)["total"], 1)
+
+    def test_max_size_must_be_positive(self):
+        self.assertEqual(todoharvest.main(["--max-size", "0", "."]), 2)
+        self.assertEqual(todoharvest.main(["--max-size", "-5", "."]), 2)
+
+    def test_version_flag(self):
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit) as cm:
+            todoharvest.main(["--version"])
+        self.assertEqual(cm.exception.code, 0)
+        self.assertIn(todoharvest.__version__, out.getvalue())
+
+    def test_broken_pipe_is_quiet(self):
+        class Closed(io.StringIO):
+            def write(self, s):
+                raise BrokenPipeError()
+
+        with tempfile.TemporaryDirectory() as d:
+            write(os.path.join(d, "f.py"), "# TODO real\n")
+            real = sys.stdout
+            sys.stdout = Closed()
+            try:
+                with mock.patch("os.dup2"):
+                    code = todoharvest.main([d])
+            finally:
+                sys.stdout = real
+        self.assertEqual(code, 0)
+
+
+class VenvAndPlaceholderTests(unittest.TestCase):
+    def test_virtualenv_with_any_name_is_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, ".git"))
+            write(os.path.join(d, "envs", "tools-env", "pyvenv.cfg"), "home = /usr/bin\n")
+            write(os.path.join(d, "envs", "tools-env", "lib", "python3", "site-packages", "x.py"), "# TODO vendor\n")
+            write(os.path.join(d, "app.py"), "# TODO mine\n")
+            items = todoharvest.harvest([d])
+        self.assertEqual([h["path"] for h in items], ["app.py"])
+
+    def test_package_stores_are_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, ".git"))
+            write(os.path.join(d, ".pnpm-store", "v3", "f"), "TODO store\n")
+            write(os.path.join(d, "lib", "site-packages", "y.py"), "# TODO vendor\n")
+            write(os.path.join(d, "app.py"), "# TODO mine\n")
+            items = todoharvest.harvest([d])
+        self.assertEqual([h["path"] for h in items], ["app.py"])
+
+    def test_placeholders_are_not_tags(self):
+        for line in ("XXX/YYY/ZZZ", '"XXX",', "call(XXX)", "XXX-XXX-XXXX", "TODO(a)b"):
+            self.assertIsNone(todoharvest.TAG_RE.search(line), line)
+        for line in ("// TODO fix", "# FIXME: x", "TODO(sam): y", "<!-- HACK - hmm -->", "XXX"):
+            self.assertIsNotNone(todoharvest.TAG_RE.search(line), line)
 
 
 if __name__ == "__main__":
