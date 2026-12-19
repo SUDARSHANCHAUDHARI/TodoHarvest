@@ -17,10 +17,12 @@ import sys
 TAGS = ("TODO", "FIXME", "HACK", "XXX")
 SKIP_DIRS = {
     ".git", "node_modules", "target", "build", ".build", "dist", "__pycache__", ".venv", "venv",
-    ".tox", ".next", ".gradle", ".idea", "Pods", "DerivedData",
+    ".tox", ".next", ".gradle", ".idea", "Pods", "DerivedData", "site-packages", ".pnpm-store",
+    ".mypy_cache", ".pytest_cache", ".ruff_cache",
 }
+__version__ = "1.0.0"
 DEFAULT_MAX_SIZE = 1024 * 1024
-TAG_RE = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b(?:\(([^)]*)\))?[:\s-]*(.*)$")
+TAG_RE = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b(?:\(([^)]*)\))?(?=[:\s]|$)[:\s-]*(.*)$")
 
 
 _MD_META = re.compile(r"([\\`|<>*_\[\]])")
@@ -79,6 +81,11 @@ def read_regular_file(path, max_size):
         os.close(fd)
 
 
+def skipped_dir(dirpath, name, skip):
+    """True for a folder to leave out: a skip-list name, .git, or any Python virtualenv (it holds pyvenv.cfg)."""
+    return name in skip or name == ".git" or os.path.isfile(os.path.join(dirpath, name, "pyvenv.cfg"))
+
+
 def find_repos(root, skip):
     """Yield (repo name, repo dir) for each git repo under root.
 
@@ -89,7 +96,7 @@ def find_repos(root, skip):
     for dirpath, dirnames, _ in os.walk(root):
         if ".git" in dirnames or os.path.isfile(os.path.join(dirpath, ".git")):
             repos.append(dirpath)
-        dirnames[:] = [d for d in dirnames if d not in skip and d != ".git"]
+        dirnames[:] = [d for d in dirnames if not skipped_dir(dirpath, d, skip)]
     if not repos:
         repos = [root]
     return sorted(repos)
@@ -106,7 +113,7 @@ def scan_repo(repo, skip, max_size, tags):
     for dirpath, dirnames, filenames in os.walk(repo):
         keep = []
         for d in dirnames:
-            if d in skip or d == ".git":
+            if skipped_dir(dirpath, d, skip):
                 continue
             full = os.path.join(dirpath, d)
             if os.path.exists(os.path.join(full, ".git")):
@@ -325,6 +332,7 @@ def parse_args(argv):
     p.add_argument("--blame", action="store_true", help="add author and date from git blame (slower)")
     p.add_argument("--exclude", action="append", default=[], help="extra directory name to skip (repeatable)")
     p.add_argument("--max-size", type=int, default=DEFAULT_MAX_SIZE, help="skip files larger than this many bytes")
+    p.add_argument("--version", action="version", version="todoharvest " + __version__)
     return p.parse_args(argv)
 
 
@@ -338,6 +346,9 @@ def main(argv=None):
             print("todoharvest: unknown tag %s (use %s)" % (", ".join(sorted(bad)), ", ".join(TAGS)), file=sys.stderr)
             return 2
         tags = tuple(t for t in TAGS if t in wanted)
+    if args.max_size < 1:
+        print("todoharvest: --max-size must be at least 1", file=sys.stderr)
+        return 2
     for root in args.roots:
         if not os.path.isdir(root):
             print("todoharvest: not a folder: %s" % root, file=sys.stderr)
@@ -346,9 +357,21 @@ def main(argv=None):
         args.roots, tags=tags, repo_filter=args.repo, skip=SKIP_DIRS | set(args.exclude),
         max_size=args.max_size, blame=args.blame,
     )
-    sys.stdout.write(RENDERERS[args.format](items))
+    try:
+        sys.stdout.write(RENDERERS[args.format](items))
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # The reader (head, less) went away. Stop quietly and keep Python from complaining at exit.
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError):
+            pass
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("todoharvest: interrupted", file=sys.stderr)
+        sys.exit(130)
