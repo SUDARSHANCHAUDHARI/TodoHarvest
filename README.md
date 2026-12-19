@@ -17,7 +17,7 @@ Point it at a folder that holds your projects. It skips folders you never want t
 - Treats the root as one repo when it holds no repo inside
 - Skips `.git`, `node_modules`, `target`, `build`, `dist`, virtualenvs and other build folders, binary files and files over 1 MB
 - Shows `repo/path:line`, the tag and the comment text, plus an `(owner)` written like `TODO(sam)`
-- `--blame` adds the author and date for each line from `git blame`
+- `--blame` adds the author and date for each line from `git blame` (use it on repos you trust)
 - Text, Markdown (checklist grouped by repo) or JSON output
 - Filters by tag (`--tag`) and by repo name (`--repo`)
 - Python standard library only
@@ -42,6 +42,10 @@ web/app/page.tsx:7: [TODO] add loading state  (@sam)
 
 2 items across 2 repos (1 TODO, 1 FIXME)
 ```
+
+`--blame` runs `git blame` on `HEAD`, so it reads committed data only. It turns off hooks, fsmonitor, external diff tools, textconv and attribute filters. Lines that changed since `HEAD` show the author `uncommitted`, and untracked files show no author. It still reads the repo's own git data, so use it only on repos you trust.
+
+Only regular files are scanned. Symlinks, pipes and devices are skipped. Control characters, bidi marks and zero-width characters in names and comment text are escaped before printing.
 
 Run the tests:
 
